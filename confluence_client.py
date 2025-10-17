@@ -30,6 +30,8 @@ class ConfluenceClient:
             if hasattr(e, 'response') and e.response is not None:
                 print(f"Response status: {e.response.status_code}")
                 print(f"Response content: {e.response.text[:500]}...")
+            import traceback
+            print(f"Full traceback:\n{traceback.format_exc()}")
             raise
     
     def get_spaces(self, limit: int = 50) -> List[Dict[str, Any]]:

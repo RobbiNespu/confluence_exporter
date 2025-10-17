@@ -37,6 +37,10 @@ class LocalExporter:
     def export_page(self, confluence_page: Dict[str, Any]) -> Dict[str, Any]:
         """Export a single Confluence page to local files"""
         try:
+            # Validate input
+            if not isinstance(confluence_page, dict):
+                raise ValueError(f"confluence_page should be a dictionary, got {type(confluence_page)}")
+            
             # Extract page information
             page_id = confluence_page.get('id', 'unknown')
             title = self._sanitize_filename(confluence_page.get('title', 'Untitled'))
@@ -101,6 +105,9 @@ class LocalExporter:
             
         except Exception as e:
             print(f"Failed to export page '{title}': {e}")
+            print(f"Exception type: {type(e).__name__}")
+            import traceback
+            print(f"Full traceback:\n{traceback.format_exc()}")
             raise
     
     def _export_content(self, confluence_page: Dict[str, Any], page_folder: Path) -> Dict[str, str]:
@@ -121,7 +128,7 @@ class LocalExporter:
             result['html'] = str(html_file)
         
         if self.export_format in ['markdown', 'both']:
-            markdown_content = self._html_to_markdown(html_content)
+            markdown_content = self._html_to_markdown(html_content, confluence_page)
             md_file = page_folder / 'content.md'
             with open(md_file, 'w', encoding='utf-8') as f:
                 f.write(markdown_content)
@@ -163,6 +170,8 @@ class LocalExporter:
                 
             except Exception as e:
                 print(f"Failed to export attachment {filename}: {e}")
+                import traceback
+                print(f"Full traceback:\n{traceback.format_exc()}")
         
         return exported_attachments
     
@@ -201,22 +210,48 @@ class LocalExporter:
                 
             except Exception as e:
                 print(f"Failed to export comment {i+1}: {e}")
+                import traceback
+                print(f"Full traceback:\n{traceback.format_exc()}")
         
         return exported_comments
     
     def _export_metadata(self, confluence_page: Dict[str, Any], page_folder: Path) -> Dict[str, Any]:
         """Export page metadata"""
+        # Safely extract ancestors
+        ancestors = []
+        if 'ancestors' in confluence_page and isinstance(confluence_page['ancestors'], list):
+            ancestors = [ancestor.get('title', '') for ancestor in confluence_page['ancestors'] if isinstance(ancestor, dict)]
+        
+        # Safely extract descendants - this might be an object with _links, not a list
+        descendants = []
+        if 'descendants' in confluence_page:
+            descendants_data = confluence_page['descendants']
+            if isinstance(descendants_data, list):
+                descendants = [descendant.get('title', '') for descendant in descendants_data if isinstance(descendant, dict)]
+            elif isinstance(descendants_data, dict):
+                # If it's an object with _links, we can't get the actual descendants without another API call
+                descendants = ['[Descendants available via API]']
+        
+        # Safely extract labels
+        labels = []
+        if 'metadata' in confluence_page and isinstance(confluence_page['metadata'], dict):
+            metadata_obj = confluence_page['metadata']
+            if 'labels' in metadata_obj and isinstance(metadata_obj['labels'], dict):
+                labels_data = metadata_obj['labels']
+                if 'results' in labels_data and isinstance(labels_data['results'], list):
+                    labels = [label.get('name', '') for label in labels_data['results'] if isinstance(label, dict)]
+        
         metadata = {
             'id': confluence_page.get('id'),
             'title': confluence_page.get('title'),
-            'space': confluence_page.get('space', {}).get('key'),
-            'version': confluence_page.get('version', {}).get('number'),
+            'space': confluence_page.get('space', {}).get('key') if isinstance(confluence_page.get('space'), dict) else None,
+            'version': confluence_page.get('version', {}).get('number') if isinstance(confluence_page.get('version'), dict) else None,
             'created': confluence_page.get('created'),
-            'modified': confluence_page.get('version', {}).get('when'),
-            'author': confluence_page.get('version', {}).get('by', {}).get('displayName'),
-            'labels': [label.get('name', '') for label in confluence_page.get('metadata', {}).get('labels', {}).get('results', [])],
-            'ancestors': [ancestor.get('title', '') for ancestor in confluence_page.get('ancestors', [])],
-            'descendants': [descendant.get('title', '') for descendant in confluence_page.get('descendants', [])]
+            'modified': confluence_page.get('version', {}).get('when') if isinstance(confluence_page.get('version'), dict) else None,
+            'author': confluence_page.get('version', {}).get('by', {}).get('displayName') if isinstance(confluence_page.get('version'), dict) and isinstance(confluence_page.get('version', {}).get('by'), dict) else None,
+            'labels': labels,
+            'ancestors': ancestors,
+            'descendants': descendants
         }
         
         metadata_file = page_folder / 'metadata.json'
@@ -311,6 +346,7 @@ class LocalExporter:
         if not storage_content:
             return "<p>No content available</p>"
         
+        
         soup = BeautifulSoup(storage_content, 'html.parser')
         
         # Remove Confluence-specific attributes
@@ -324,28 +360,64 @@ class LocalExporter:
             macro_name = macro.get('ac:name', '')
             
             if macro_name == 'code':
-                pre_tag = soup.new_tag('pre')
+                pre_tag = soup.new_tag('pre', **{'style': 'background-color: #f4f4f4; padding: 10px; border-radius: 4px; overflow-x: auto;'})
                 code_tag = soup.new_tag('code')
-                code_tag.string = macro.get_text()
+                
+                # Get the code content from the macro
+                code_body = macro.find('ac:plain-text-body')
+                if code_body:
+                    code_tag.string = code_body.get_text()
+                else:
+                    code_tag.string = macro.get_text()
+                
                 pre_tag.append(code_tag)
                 macro.replace_with(pre_tag)
             else:
                 # For other macros, just extract text
                 macro.replace_with(macro.get_text())
         
+        # Convert code blocks that might be in different formats
+        for code_block in soup.find_all('pre'):
+            if not code_block.find('code'):
+                # Wrap plain pre tags with code tags
+                code_tag = soup.new_tag('code')
+                code_tag.string = code_block.get_text()
+                code_block.clear()
+                code_block.append(code_tag)
+        
         return str(soup)
     
-    def _html_to_markdown(self, html_content: str) -> str:
+    def _html_to_markdown(self, html_content: str, confluence_page: Dict[str, Any]) -> str:
         """Convert HTML to Markdown"""
         # This is a basic conversion - you might want to use a more sophisticated library
         md = markdown.Markdown()
-        return md.convert(html_content)
+        markdown_content = md.convert(html_content)
+        
+        # Add original Confluence link at the bottom
+        page_id = confluence_page.get('id', '')
+        original_url = f"{Config.CONFLUENCE_BASE_URL}/pages/viewpage.action?pageId={page_id}" if page_id else ""
+        
+        footer = f"""
+
+---
+
+**Original Confluence Page:** [{original_url}]({original_url})
+
+*This page was exported from Confluence on {time.strftime('%Y-%m-%d %H:%M:%S')}*
+"""
+        
+        return markdown_content + footer
     
     def _create_html_document(self, content: str, confluence_page: Dict[str, Any]) -> str:
         """Create a complete HTML document"""
         title = confluence_page.get('title', 'Untitled')
         author = confluence_page.get('version', {}).get('by', {}).get('displayName', 'Unknown')
         created = confluence_page.get('created', '')
+        
+        # Get the original Confluence URL
+        page_id = confluence_page.get('id', '')
+        space_key = confluence_page.get('space', {}).get('key', '')
+        original_url = f"{Config.CONFLUENCE_BASE_URL}/pages/viewpage.action?pageId={page_id}" if page_id else ""
         
         return f"""
 <!DOCTYPE html>
@@ -354,14 +426,98 @@ class LocalExporter:
     <meta charset="UTF-8">
     <title>{title}</title>
     <style>
-        body {{ font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }}
-        .header {{ background-color: #f0f0f0; padding: 15px; border-radius: 5px; margin-bottom: 20px; }}
-        .metadata {{ color: #666; font-size: 0.9em; }}
-        pre {{ background-color: #f4f4f4; padding: 10px; border-radius: 4px; overflow-x: auto; }}
-        code {{ background-color: #f4f4f4; padding: 2px 4px; border-radius: 2px; }}
-        table {{ border-collapse: collapse; width: 100%; }}
-        th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
-        th {{ background-color: #f2f2f2; }}
+        body {{ 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            max-width: 1000px; 
+            margin: 0 auto; 
+            padding: 20px; 
+            line-height: 1.6;
+            color: #333;
+        }}
+        .header {{ 
+            background-color: #f8f9fa; 
+            padding: 20px; 
+            border-radius: 8px; 
+            margin-bottom: 30px; 
+            border-left: 4px solid #007acc;
+        }}
+        .metadata {{ 
+            color: #666; 
+            font-size: 0.9em; 
+            margin-top: 10px;
+        }}
+        .content {{
+            background-color: #fff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }}
+        .footer {{
+            background-color: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+            margin-top: 30px;
+            border-left: 4px solid #28a745;
+            font-size: 0.9em;
+            color: #666;
+        }}
+        .footer a {{
+            color: #007acc;
+            text-decoration: none;
+        }}
+        .footer a:hover {{
+            text-decoration: underline;
+        }}
+        pre {{ 
+            background-color: #f8f9fa; 
+            padding: 15px; 
+            border-radius: 6px; 
+            overflow-x: auto; 
+            border: 1px solid #e9ecef;
+            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+            font-size: 14px;
+            line-height: 1.4;
+        }}
+        code {{ 
+            background-color: #f8f9fa; 
+            padding: 2px 6px; 
+            border-radius: 3px; 
+            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+            font-size: 14px;
+        }}
+        pre code {{
+            background-color: transparent;
+            padding: 0;
+        }}
+        table {{ 
+            border-collapse: collapse; 
+            width: 100%; 
+            margin: 20px 0;
+        }}
+        th, td {{ 
+            border: 1px solid #ddd; 
+            padding: 12px; 
+            text-align: left; 
+        }}
+        th {{ 
+            background-color: #f2f2f2; 
+            font-weight: bold;
+        }}
+        h1, h2, h3, h4, h5, h6 {{
+            color: #2c3e50;
+            margin-top: 30px;
+            margin-bottom: 15px;
+        }}
+        p {{
+            margin-bottom: 15px;
+        }}
+        .sql-code {{
+            background-color: #1e1e1e;
+            color: #d4d4d4;
+        }}
+        .sql-code code {{
+            color: #d4d4d4;
+        }}
     </style>
 </head>
 <body>
@@ -376,6 +532,12 @@ class LocalExporter:
     
     <div class="content">
         {content}
+    </div>
+    
+    <div class="footer">
+        <p><strong>Original Confluence Page:</strong></p>
+        <p><a href="{original_url}" target="_blank">{original_url}</a></p>
+        <p><em>This page was exported from Confluence on {time.strftime('%Y-%m-%d %H:%M:%S')}</em></p>
     </div>
 </body>
 </html>

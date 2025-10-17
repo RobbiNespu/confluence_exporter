@@ -93,26 +93,88 @@ def get_migration_summary(confluence_client: ConfluenceClient) -> Dict[str, Any]
         'total_attachments': total_attachments
     }
 
-def migrate_content(confluence_client: ConfluenceClient, exporter: LocalExporter, logger) -> List[Dict[str, Any]]:
-    """Migrate all content from Confluence to local files"""
+def select_spaces_to_migrate(space_summary: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Allow user to select which spaces to migrate"""
+    logger = logging.getLogger(__name__)
+    
+    print("\n" + "=" * 60)
+    print("SPACE SELECTION")
+    print("=" * 60)
+    print("Available spaces:")
+    print()
+    
+    for i, space in enumerate(space_summary, 1):
+        print(f"{i:2d}. {space['name']} ({space['key']})")
+        print(f"    Pages: {space['pages']}, Attachments: {space['attachments']}")
+        print()
+    
+    print("Options:")
+    print("  - Enter space numbers separated by commas (e.g., 1,3,5)")
+    print("  - Enter 'all' to migrate all spaces")
+    print("  - Enter 'none' to cancel migration")
+    print()
+    
+    while True:
+        try:
+            selection = input("Select spaces to migrate: ").strip().lower()
+            
+            if selection == 'none':
+                logger.info("Migration cancelled by user")
+                return []
+            
+            if selection == 'all':
+                logger.info("Selected all spaces for migration")
+                return space_summary
+            
+            # Parse comma-separated numbers
+            selected_indices = []
+            for num_str in selection.split(','):
+                num_str = num_str.strip()
+                if num_str.isdigit():
+                    index = int(num_str) - 1  # Convert to 0-based index
+                    if 0 <= index < len(space_summary):
+                        selected_indices.append(index)
+                    else:
+                        print(f"Invalid space number: {num_str}. Please enter numbers between 1 and {len(space_summary)}")
+                        break
+                else:
+                    print(f"Invalid input: '{num_str}'. Please enter numbers separated by commas.")
+                    break
+            else:
+                # All numbers were valid
+                if selected_indices:
+                    selected_spaces = [space_summary[i] for i in selected_indices]
+                    logger.info(f"Selected {len(selected_spaces)} spaces for migration")
+                    return selected_spaces
+                else:
+                    print("No valid spaces selected. Please try again.")
+                    continue
+                    
+        except KeyboardInterrupt:
+            logger.info("\nMigration cancelled by user")
+            return []
+        except Exception as e:
+            print(f"Error processing selection: {e}")
+            continue
+
+def migrate_content(confluence_client: ConfluenceClient, exporter: LocalExporter, selected_spaces: List[Dict[str, Any]], logger) -> List[Dict[str, Any]]:
+    """Migrate selected spaces from Confluence to local files"""
     logger.info("Starting content migration...")
     
     migrated_pages = []
-    logger.debug("Fetching spaces for migration...")
-    spaces = confluence_client.get_spaces()
-    logger.info(f"Found {len(spaces)} spaces to migrate")
+    logger.info(f"Migrating {len(selected_spaces)} selected spaces")
     
     # Create progress bar
     logger.debug("Calculating total pages for progress tracking...")
-    total_pages = sum(len(confluence_client.get_pages_in_space(space['key'])) for space in spaces)
+    total_pages = sum(space['pages'] for space in selected_spaces)
     logger.info(f"Total pages to migrate: {total_pages}")
     progress_bar = tqdm(total=total_pages, desc="Migrating pages", unit="page")
     
     try:
-        for space_idx, space in enumerate(spaces, 1):
+        for space_idx, space in enumerate(selected_spaces, 1):
             space_key = space['key']
             space_name = space['name']
-            logger.info(f"Processing space {space_idx}/{len(spaces)}: {space_name} ({space_key})")
+            logger.info(f"Processing space {space_idx}/{len(selected_spaces)}: {space_name} ({space_key})")
             
             logger.debug(f"Fetching pages for space {space_key}...")
             pages = confluence_client.get_pages_in_space(space_key)
@@ -173,7 +235,9 @@ def migrate_content(confluence_client: ConfluenceClient, exporter: LocalExporter
                 
                 except Exception as e:
                     logger.error(f"Failed to migrate page '{page_title}' (ID: {page_id}): {e}")
-                    logger.debug(f"Exception details: {type(e).__name__}: {str(e)}")
+                    logger.error(f"Exception type: {type(e).__name__}")
+                    import traceback
+                    logger.error(f"Full traceback:\n{traceback.format_exc()}")
                     progress_bar.update(1)
                     continue
             
@@ -240,6 +304,29 @@ def main():
         logger.info(f"  - Migration Delay: {Config.MIGRATION_DELAY_SECONDS} seconds")
         logger.info("")
         
+        # Select spaces to migrate
+        selected_spaces = select_spaces_to_migrate(summary['spaces'])
+        if not selected_spaces:
+            logger.info("No spaces selected. Migration cancelled.")
+            sys.exit(0)
+        
+        # Show selected spaces summary
+        selected_pages = sum(space['pages'] for space in selected_spaces)
+        selected_attachments = sum(space['attachments'] for space in selected_spaces)
+        
+        logger.info("=" * 50)
+        logger.info("SELECTED SPACES SUMMARY")
+        logger.info("=" * 50)
+        logger.info(f"Selected Spaces: {len(selected_spaces)}")
+        logger.info(f"Selected Pages: {selected_pages}")
+        logger.info(f"Selected Attachments: {selected_attachments}")
+        logger.info("")
+        
+        for space in selected_spaces:
+            logger.info(f"  - {space['name']} ({space['key']}): {space['pages']} pages, {space['attachments']} attachments")
+        
+        logger.info("")
+        
         if Config.DRY_RUN:
             logger.info("DRY RUN MODE - No files will be created")
         else:
@@ -260,7 +347,7 @@ def main():
         start_time = time.time()
         logger.debug(f"Migration started at: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(start_time))}")
         
-        migrated_pages = migrate_content(confluence_client, exporter, logger)
+        migrated_pages = migrate_content(confluence_client, exporter, selected_spaces, logger)
         
         # Create master index
         if not Config.DRY_RUN and migrated_pages:
@@ -306,6 +393,9 @@ def main():
         sys.exit(1)
     except Exception as e:
         logger.error(f"Migration failed: {e}")
+        logger.error(f"Exception type: {type(e).__name__}")
+        import traceback
+        logger.error(f"Full traceback:\n{traceback.format_exc()}")
         sys.exit(1)
 
 if __name__ == "__main__":

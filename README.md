@@ -21,7 +21,12 @@ This tool exports all content from a self-hosted Confluence instance to local fi
 ## Installation
 
 1. Clone or download this repository
-2. Install required dependencies:
+2. Create virtual enviroment
+   ```bash
+   python -m venv .venv
+   .venv/Scripts/activate
+   ```
+3. Install required dependencies:
    ```bash
    pip install -r requirements.txt
    ```
@@ -189,6 +194,10 @@ For issues or questions:
 1. Check the migration log for error details
 2. Verify your configuration settings
 3. Test with a small subset of content first using dry run mode
+
+## References
+- https://docs.atlassian.com/atlassian-confluence/REST/6.5.2/
+- https://developer.atlassian.com/cloud/confluence/rest/v2/intro/
 
 ## License
 
