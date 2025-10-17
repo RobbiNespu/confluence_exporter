@@ -615,30 +615,30 @@ class LocalExporter:
                 spaces[space] = []
             spaces[space].append(page)
         
-        html_content = """
+        html_content = f"""
 <!DOCTYPE html>
 <html>
 <head>
     <title>Confluence Export</title>
     <style>
-        body { font-family: Arial, sans-serif; margin: 20px; }
-        .header { background-color: #f0f0f0; padding: 20px; border-radius: 5px; margin-bottom: 20px; }
-        .space-section { margin: 20px 0; }
-        .space-header { background-color: #e0e0e0; padding: 10px; border-radius: 5px; }
-        .page-list { margin: 10px 0; }
-        .page-item { background-color: #f9f9f9; padding: 8px; margin: 3px 0; border-radius: 3px; }
-        a { color: #0066cc; text-decoration: none; }
-        a:hover { text-decoration: underline; }
+        body {{ font-family: Arial, sans-serif; margin: 20px; }}
+        .header {{ background-color: #f0f0f0; padding: 20px; border-radius: 5px; margin-bottom: 20px; }}
+        .space-section {{ margin: 20px 0; }}
+        .space-header {{ background-color: #e0e0e0; padding: 10px; border-radius: 5px; }}
+        .page-list {{ margin: 10px 0; }}
+        .page-item {{ background-color: #f9f9f9; padding: 8px; margin: 3px 0; border-radius: 3px; }}
+        a {{ color: #0066cc; text-decoration: none; }}
+        a:hover {{ text-decoration: underline; }}
     </style>
 </head>
 <body>
     <div class="header">
         <h1>Confluence Export</h1>
         <p>All content exported from Confluence</p>
-        <p>Total pages: {}</p>
-        <p>Total spaces: {}</p>
+        <p>Total pages: {len(all_pages)}</p>
+        <p>Total spaces: {len(spaces)}</p>
     </div>
-""".format(len(all_pages), len(spaces))
+"""
         
         for space_key, pages in spaces.items():
             html_content += f"""

@@ -8,9 +8,11 @@ This script exports all content from a Confluence instance to local files.
 import os
 import sys
 import time
+import json
 import logging
 from pathlib import Path
 from typing import List, Dict, Any
+from datetime import datetime, timedelta
 from tqdm import tqdm
 
 from config import Config
@@ -41,6 +43,37 @@ def test_connections(logger):
     
     logger.info("[OK] Confluence connection successful")
     return True
+
+def save_migration_summary(summary: Dict[str, Any], cache_file: Path) -> None:
+    """Save migration summary to cache file"""
+    cache_data = {
+        'timestamp': datetime.now().isoformat(),
+        'summary': summary
+    }
+    with open(cache_file, 'w', encoding='utf-8') as f:
+        json.dump(cache_data, f, indent=2, ensure_ascii=False)
+
+def load_migration_summary(cache_file: Path) -> Dict[str, Any]:
+    """Load migration summary from cache file"""
+    try:
+        with open(cache_file, 'r', encoding='utf-8') as f:
+            cache_data = json.load(f)
+        return cache_data['summary']
+    except (FileNotFoundError, json.JSONDecodeError, KeyError):
+        return None
+
+def is_cache_valid(cache_file: Path, max_age_hours: int = 24) -> bool:
+    """Check if cache file is still valid"""
+    try:
+        with open(cache_file, 'r', encoding='utf-8') as f:
+            cache_data = json.load(f)
+        
+        cache_time = datetime.fromisoformat(cache_data['timestamp'])
+        max_age = timedelta(hours=max_age_hours)
+        
+        return datetime.now() - cache_time < max_age
+    except (FileNotFoundError, json.JSONDecodeError, KeyError, ValueError):
+        return False
 
 def get_migration_summary(confluence_client: ConfluenceClient) -> Dict[str, Any]:
     """Get summary of content to be migrated"""
@@ -92,6 +125,57 @@ def get_migration_summary(confluence_client: ConfluenceClient) -> Dict[str, Any]
         'total_pages': total_pages,
         'total_attachments': total_attachments
     }
+
+def prompt_for_cached_summary(cache_file: Path) -> bool:
+    """Prompt user whether to use cached summary or regenerate"""
+    logger = logging.getLogger(__name__)
+    
+    if not cache_file.exists():
+        return False
+    
+    try:
+        with open(cache_file, 'r', encoding='utf-8') as f:
+            cache_data = json.load(f)
+        
+        cache_time = datetime.fromisoformat(cache_data['timestamp'])
+        time_diff = datetime.now() - cache_time
+        
+        print("\n" + "=" * 60)
+        print("CACHED MIGRATION SUMMARY FOUND")
+        print("=" * 60)
+        print(f"Cache created: {cache_time.strftime('%Y-%m-%d %H:%M:%S')}")
+        print(f"Age: {time_diff}")
+        print()
+        print("Options:")
+        print("  - Enter 'y' or 'yes' to use cached summary (faster)")
+        print("  - Enter 'n' or 'no' to regenerate summary (slower)")
+        print("  - Enter 'r' or 'refresh' to regenerate summary")
+        print()
+        
+        while True:
+            try:
+                response = input("Use cached summary? (y/n/r): ").strip().lower()
+                
+                if response in ['y', 'yes']:
+                    logger.info("Using cached migration summary")
+                    return True
+                elif response in ['n', 'no', 'r', 'refresh']:
+                    logger.info("Regenerating migration summary")
+                    return False
+                else:
+                    print("Please enter 'y' for yes, 'n' for no, or 'r' for refresh")
+                    continue
+                    
+            except KeyboardInterrupt:
+                logger.info("\nMigration cancelled by user")
+                sys.exit(0)
+            except Exception as e:
+                print(f"Error processing input: {e}")
+                continue
+                
+    except Exception as e:
+        logger.warning(f"Error reading cache file: {e}")
+        return False
 
 def select_spaces_to_migrate(space_summary: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Allow user to select which spaces to migrate"""
@@ -277,9 +361,25 @@ def main():
         exporter = LocalExporter()
         logger.info("[OK] Clients initialized successfully")
         
-        # Get migration summary
-        logger.info("Analyzing Confluence content for migration...")
-        summary = get_migration_summary(confluence_client)
+        # Check for cached migration summary
+        cache_file = Path("migration_summary_cache.json")
+        use_cached = False
+        
+        if cache_file.exists() and is_cache_valid(cache_file):
+            use_cached = prompt_for_cached_summary(cache_file)
+        
+        if use_cached:
+            logger.info("Loading cached migration summary...")
+            summary = load_migration_summary(cache_file)
+            if summary is None:
+                logger.warning("Failed to load cached summary, regenerating...")
+                summary = get_migration_summary(confluence_client)
+                save_migration_summary(summary, cache_file)
+        else:
+            # Get migration summary
+            logger.info("Analyzing Confluence content for migration...")
+            summary = get_migration_summary(confluence_client)
+            save_migration_summary(summary, cache_file)
         
         logger.info("=" * 50)
         logger.info("MIGRATION SUMMARY")

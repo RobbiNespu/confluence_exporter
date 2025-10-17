@@ -3,4 +3,5 @@ __pycache__/
 .env
 migration.log
 confluence_export/
+migration_summary_cache.json
 AGENTS.md

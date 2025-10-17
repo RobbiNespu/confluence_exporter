@@ -9,7 +9,7 @@ load_dotenv()
 
 class Config:
     # Confluence Configuration
-    CONFLUENCE_BASE_URL = os.getenv('CONFLUENCE_BASE_URL', 'http://confluence.mpmdomain.local:8090')
+    CONFLUENCE_BASE_URL = os.getenv('CONFLUENCE_BASE_URL', 'http://confluence.yourdomain.local:8090')
     CONFLUENCE_USERNAME = os.getenv('CONFLUENCE_USERNAME')
     CONFLUENCE_PASSWORD = os.getenv('CONFLUENCE_PASSWORD')
     CONFLUENCE_API_TOKEN = os.getenv('CONFLUENCE_API_TOKEN')  # Alternative to username/password
